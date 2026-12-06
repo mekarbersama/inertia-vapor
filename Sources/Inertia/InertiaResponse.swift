@@ -36,12 +36,16 @@ public struct InertiaPage: Encodable, Sendable {
     public let props: any Encodable & Sendable
     public let url: String
     public let version: String?
+    public let encryptHistory: Bool
+    public let clearHistory: Bool
 
     var propMetadata = PropMetadata()
 
     public let sharedProps: [String]?
 
-    private enum CodingKeys: String, CodingKey { case component, props, url, version, sharedProps }
+    private enum CodingKeys: String, CodingKey {
+        case component, props, url, version, sharedProps, encryptHistory, clearHistory
+    }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -51,12 +55,16 @@ public struct InertiaPage: Encodable, Sendable {
         try container.encode(props, forKey: .props)
         try container.encode(url, forKey: .url)
         try container.encode(version, forKey: .version)
+        if encryptHistory { try container.encode(true, forKey: .encryptHistory) }
+        if clearHistory { try container.encode(true, forKey: .clearHistory) }
     }
 }
 
 public struct InertiaResponse: AsyncResponseEncodable, Sendable {
     let component: String
     let props: PageProps
+    var historyEncryption: Bool?
+    var clearsHistory = false
     var responseStatus: HTTPResponseStatus = .ok
     var viewData: [String: any Encodable & Sendable] = [:]
 
@@ -73,7 +81,7 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
     }
 
     public func encodeResponse(for request: Request) async throws -> Response {
-        let url = request.url.path + (request.url.query.map { "?" + $0 } ?? "")
+        let url = request.inertia.pageURL
         let configuration = request.application.inertia
         let resolver = PropResolver(request: request, component: component, encoder: configuration.jsonEncoder)
         var shared = InertiaProps()
@@ -85,20 +93,26 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         try resolver.overlay(props.declarations(using: resolver), onto: &declarations)
         var metadata = PropMetadata()
         let values = try await resolver.resolve(declarations, metadata: &metadata)
-        let page = InertiaPage(component: component, props: values, url: url, version: nil, propMetadata: metadata, sharedProps: sharedKeys)
+        let page = InertiaPage(
+            component: component, props: values, url: url, version: try await request.inertia.assetVersion(),
+            encryptHistory: historyEncryption ?? request.storage[EncryptHistoryKey.self] ?? configuration.encryptHistory,
+            clearHistory: clearsHistory || request.storage[ClearHistoryKey.self] == true,
+            propMetadata: metadata, sharedProps: sharedKeys
+        )
         let json = try JSONEncoder().encode(page)
         var headers: HTTPHeaders = ["Vary": "X-Inertia"]
-        if request.headers.first(name: "X-Inertia") == "true" {
+        if request.inertia.isInertiaVisit {
             headers.contentType = .json
             headers.add(name: "X-Inertia", value: "true")
             return Response(status: responseStatus, headers: headers, body: .init(data: json))
         }
 
+        let renderedPage = try await configuration.ssr?.render(page: json, on: request)
         let scriptJSON = String(decoding: json, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
         let context = InertiaRootViewContext(
-            pageScriptTag: #"<script data-page="app" type="application/json">\#(scriptJSON)</script>"#,
-            appMountElement: #"<div id="app"></div>"#,
-            ssrHead: "",
+            pageScriptTag: InertiaRootViewContext.pageScriptOpeningTag + scriptJSON + "</script>",
+            appMountElement: renderedPage?.mountElement ?? #"<div id="app"></div>"#,
+            ssrHead: renderedPage?.head.joined(separator: "\n") ?? "",
             page: page,
             viewData: viewData
         )

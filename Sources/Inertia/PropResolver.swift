@@ -11,9 +11,9 @@ struct PropResolver {
     init(request: Request, component: String?, encoder: JSONEncoder) {
         self.request = request
         self.encoder = encoder
-        isPartial = component != nil && request.headers.first(name: "X-Inertia") == "true"
+        isPartial = component != nil && request.inertia.isInertiaVisit
             && request.headers.first(name: "X-Inertia-Partial-Component") == component
-        cachedOnceKeys = request.headers.first(name: "X-Inertia") == "true"
+        cachedOnceKeys = request.inertia.isInertiaVisit
             ? Self.names(in: request.headers, header: "X-Inertia-Except-Once-Props") ?? [] : []
         only = Self.names(in: request.headers, header: "X-Inertia-Partial-Data")
         except = Self.names(in: request.headers, header: "X-Inertia-Partial-Except") ?? []

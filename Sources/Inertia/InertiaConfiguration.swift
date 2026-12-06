@@ -1,7 +1,18 @@
 import Vapor
 
 public struct InertiaConfiguration: Sendable {
+    public var onError: InertiaMiddleware.ErrorHandler?
+
+    public var encryptHistory = false
+
+    public var redirectBackFallback = "/"
+
+    public var assetVersion: AssetVersion?
+
     public var rootViewRenderer: any RootViewRenderer = HTMLRootViewRenderer()
+
+    /// Set a configuration to pre-render matching Initial Visits with an external SSR server.
+    public var ssr: InertiaSSRConfiguration?
 
     public var exposeSharedPropKeys = true
     var shares: [InertiaShare] = []
