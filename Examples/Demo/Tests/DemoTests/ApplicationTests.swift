@@ -1,4 +1,5 @@
 @testable import Demo
+import Inertia
 import InertiaTesting
 import Testing
 import VaporTesting
@@ -26,5 +27,37 @@ import VaporTesting
                 #expect(throttle == 3000)
             }
         }
+    }
+}
+
+private struct LiveMetadataGateway: Client {
+    let eventLoop: any EventLoop
+
+    func delegating(to eventLoop: any EventLoop) -> any Client { Self(eventLoop: eventLoop) }
+
+    func send(_ request: ClientRequest) -> EventLoopFuture<ClientResponse> {
+        eventLoop.makeCompletedFuture {
+            struct Page: Decodable {
+                struct LiveProp: Decodable { let throttle: Int? }
+                let liveProps: [String: LiveProp]
+            }
+            let page = try request.content.decode(Page.self)
+            #expect(page.liveProps["slowTicks"]?.throttle == 3000)
+            return ClientResponse(status: .ok, headers: ["Content-Type": "application/json"], body: .init(string:
+                #"{"head":[],"body":"<div id=\"app\">Live votes</div>"}"#
+            ))
+        }
+    }
+}
+
+@Test func showcaseSendsLiveListenersToTheSSRServer() async throws {
+    try await withDemo { app in
+        var headers = try await login(app)
+        headers.remove(name: "X-Inertia")
+        app.inertia.ssr = .init(throwOnError: true)
+        app.clients.use { LiveMetadataGateway(eventLoop: $0.eventLoopGroup.next()) }
+        let result = try await app.testing().sendRequest(.GET, "/features/data-loading/live-props", headers: headers)
+        #expect(result.status == .ok)
+        #expect(result.body.string.contains("Live votes"))
     }
 }

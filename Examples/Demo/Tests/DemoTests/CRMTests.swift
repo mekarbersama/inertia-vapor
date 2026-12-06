@@ -77,6 +77,12 @@ import VaporTesting
             }
             let signedOut = try await client.sendRequest(.POST, "/logout", headers: headers)
             #expect(signedOut.headers.first(name: .location) == "/login")
+            let newCookie = try #require(signedOut.headers.setCookie?["vapor-session"]?.string)
+            let guest: HTTPHeaders = ["Cookie": "vapor-session=\(newCookie)", "X-Inertia": "true"]
+            let loginPage = try await client.sendRequest(.GET, "/login", headers: guest)
+            loginPage.assertInertia { $0.component("Auth/Login").clearHistory() }
+            let revisit = try await client.sendRequest(.GET, "/login", headers: guest)
+            revisit.assertInertia { $0.clearHistory(false) }
             let protected = try await client.sendRequest(.GET, "/dashboard", headers: headers)
             #expect(protected.headers.first(name: .location) == "/login")
         }

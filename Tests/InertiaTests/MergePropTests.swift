@@ -5,7 +5,7 @@ import VaporTesting
 
 @Suite struct MergePropTests {
     @Test func mergePropsDescribeRootAndNestedStrategiesAndResetIndependently() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("feed") { req in
                 req.inertia.render("Feed", props: [
                     "events": .merge([1]),
@@ -15,7 +15,7 @@ import VaporTesting
                         .append("current", matchOn: "id").prepend(paths: ["past"]).append(paths: ["featured"]),
                 ])
             }
-        }) { app in
+
             for reset in [false, true] {
                 var headers: HTTPHeaders = ["X-Inertia": "true", "X-Inertia-Partial-Component": "Feed"]
                 if reset { headers.add(name: "X-Inertia-Reset", value: "thread, feed.sections") }
@@ -33,7 +33,7 @@ import VaporTesting
     }
 
     @Test func deferredMergeStrategiesAndOnceCachingSurviveComposition() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("feed") { req in
                 let props: InertiaProps = [
                     "events": .defer { [1] }.group("feed").merge().matchOn("id"),
@@ -45,7 +45,7 @@ import VaporTesting
                 ]
                 return req.inertia.render("Feed", props: props)
             }
-        }) { app in
+
             for (partial, cached) in [(false, false), (false, true), (true, true)] {
                 var headers: HTTPHeaders = ["X-Inertia": "true"]
                 if cached { headers.add(name: "X-Inertia-Except-Once-Props", value: "catalog:v1") }

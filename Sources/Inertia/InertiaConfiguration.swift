@@ -7,6 +7,9 @@ public struct InertiaConfiguration: Sendable {
 
     public var flashStore: any InertiaFlashStore = InertiaSessionFlashStore()
 
+    /// Configure optional client metadata before serializing the page for JSON, HTML, or SSR.
+    public var configurePage: (@Sendable (inout InertiaPage, Request) -> Void)?
+
     public var encryptHistory = false
 
     public var redirectBackFallback = "/"

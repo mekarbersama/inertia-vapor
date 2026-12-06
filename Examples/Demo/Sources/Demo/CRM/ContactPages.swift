@@ -74,8 +74,18 @@ struct ContactPages {
         let comparison: DatabaseQuery.Filter.Method = ascending ? .greaterThan : .lessThan
 
         if let cursor {
+            // Earlier cursors rounded creation times to microseconds. Prefer the stored
+            // timestamp when the boundary row still exists.
+            let boundaryTime: Date?
+            if let time = cursor.created_at {
+                let boundary = try await Contact.query(on: request.db)
+                    .filter(\.$id == cursor.id).field(\.$createdAt).first()
+                boundaryTime = boundary?.createdAt ?? time
+            } else {
+                boundaryTime = nil
+            }
             query.group(.or) { alternatives in
-                if let time = cursor.created_at {
+                if let time = boundaryTime {
                     alternatives.filter(\.$createdAt, comparison, time)
                     alternatives.group(.and) {
                         $0.filter(\.$createdAt == time)

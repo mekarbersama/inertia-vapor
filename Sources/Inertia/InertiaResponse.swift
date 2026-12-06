@@ -44,13 +44,18 @@ public struct InertiaPage: Encodable, Sendable {
     var propMetadata = PropMetadata()
 
     public let sharedProps: [String]?
+    public var liveProps: (any Encodable & Sendable)?
+    public var preserveBigIntegers = false
 
     private enum CodingKeys: String, CodingKey {
         case component, props, url, version, sharedProps, encryptHistory, clearHistory, flash, preserveFragment
+        case liveProps, preserveBigIntegers
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        if let liveProps { try container.encode(liveProps, forKey: .liveProps) }
+        if preserveBigIntegers { try container.encode(true, forKey: .preserveBigIntegers) }
         try container.encodeIfPresent(flash, forKey: .flash)
         if preserveFragment { try container.encode(true, forKey: .preserveFragment) }
         try propMetadata.encode(to: encoder)
@@ -99,6 +104,26 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
     }
 
     public func encodeResponse(for request: Request) async throws -> Response {
+        try await PageDelivery.track(on: request) {
+            var directives = TransientState()
+            let encoder = request.application.inertia.jsonEncoder
+            for (key, value) in flashValues {
+                directives.flash[key] = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value))
+            }
+            directives.preserveFragment = preservesFragment
+            directives.clearHistory = clearsHistory ? true : nil
+            do {
+                let response = try await renderPage(on: request, directives: directives)
+                request.storage[PageDelivery.self]?.candidate = response
+                return response
+            } catch {
+                request.storage[PageDelivery.self]?.add(directives)
+                throw error
+            }
+        }
+    }
+
+    private func renderPage(on request: Request, directives: TransientState) async throws -> Response {
         let url = request.inertia.pageURL
         let configuration = request.application.inertia
         let resolver = PropResolver(request: request, component: component, encoder: configuration.jsonEncoder)
@@ -113,28 +138,23 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         declarations.removeValue(forKey: "errors")
         var metadata = PropMetadata()
         var values = try await resolver.resolve(declarations, metadata: &metadata)
-        let transient = try TransientState.load(from: configuration.flashStore, on: request)
-        var flash = transient?.flash ?? [:]
-        for (key, value) in flashValues {
-            flash[key] = try JSONDecoder().decode(JSONValue.self, from: configuration.jsonEncoder.encode(value))
-        }
-        values["errors"] = .object(transient?.errors ?? [:])
-        let page = InertiaPage(
+        let transient = try PageDelivery.claim(on: request, adding: directives)
+        values["errors"] = .object(transient.errors)
+        var page = InertiaPage(
             component: component, props: values, url: url, version: try await request.inertia.assetVersion(),
             encryptHistory: historyEncryption ?? request.storage[EncryptHistoryKey.self] ?? configuration.encryptHistory,
-            clearHistory: clearsHistory || request.storage[ClearHistoryKey.self] == true,
-            flash: flash.isEmpty ? nil : flash,
-            preserveFragment: preservesFragment || transient?.preserveFragment == true,
+            clearHistory: transient.clearHistory == true || request.storage[ClearHistoryKey.self] == true,
+            flash: transient.flash.isEmpty ? nil : transient.flash,
+            preserveFragment: transient.preserveFragment,
             propMetadata: metadata, sharedProps: sharedKeys
         )
+        configuration.configurePage?(&page, request)
         let json = try JSONEncoder().encode(page)
         var headers: HTTPHeaders = ["Vary": "X-Inertia"]
         if request.inertia.isInertiaVisit {
             headers.contentType = .json
             headers.add(name: "X-Inertia", value: "true")
-            let response = Response(status: responseStatus, headers: headers, body: .init(data: json))
-            if transient != nil { try PageDelivery.rendered(response, store: configuration.flashStore, on: request) }
-            return response
+            return Response(status: responseStatus, headers: headers, body: .init(data: json))
         }
 
         let renderedPage = try await configuration.ssr?.render(page: json, on: request)
@@ -148,8 +168,6 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         )
         let html = try await configuration.rootViewRenderer.render(context, on: request)
         headers.contentType = .html
-        let response = Response(status: responseStatus, headers: headers, body: .init(string: html))
-        if transient != nil { try PageDelivery.rendered(response, store: configuration.flashStore, on: request) }
-        return response
+        return Response(status: responseStatus, headers: headers, body: .init(string: html))
     }
 }

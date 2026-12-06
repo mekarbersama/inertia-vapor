@@ -15,11 +15,12 @@ import VaporTesting
         let views = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.copyItem(at: fixtures, to: views)
         defer { try? FileManager.default.removeItem(at: views) }
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.directory.viewsDirectory = views.path + "/"
             app.inertia.rootViewRenderer = LeafRootViewRenderer(template: template)
             try configure(app)
-        }, test)
+            try await test(app)
+        }
     }
 
     @Test func leafTagsRenderTheClientMountAndEscapedPageJSON() async throws {

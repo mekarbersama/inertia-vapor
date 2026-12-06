@@ -26,11 +26,11 @@ import VaporTesting
         for explicit in [nil, URL(string: "https://vite.example.test")!] as [URL?] {
             let assets = ViteAssets(manifest: directory.appendingPathComponent("manifest.json"),
                                     hotFile: hot, devServerURL: explicit)
-            try await withApp(configure: { app in
+            try await withApp { app in
                 app.inertia.assetVersion = .viteManifest(assets)
                 app.middleware.use(InertiaMiddleware())
                 install(assets, entries: ["src/app.ts?x=1&y=2"], on: app)
-            }) { app in
+
                 let base = explicit?.absoluteString ?? "http://localhost:5173/dev"
                 try await app.testing().test(.GET, "/page") { response async in
                     #expect(response.status == .ok)
@@ -57,9 +57,9 @@ import VaporTesting
         """#
         try json.write(to: manifest, atomically: true, encoding: .utf8)
         let assets = ViteAssets(manifest: manifest, assetBase: "/dist/", hotFile: directory.appendingPathComponent("hot"))
-        try await withApp(configure: { app in
+        try await withApp { app in
             install(assets, entries: ["app.ts", "print.css", "app.ts"], on: app)
-        }) { app in
+
             try await app.testing().test(.GET, "/page") { response async in
                 #expect(response.status == .ok)
                 let head = """
@@ -80,9 +80,9 @@ import VaporTesting
         let directory = try fixtureDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let manifest = directory.appendingPathComponent("manifest.json")
-        try await withApp(configure: { app in
+        try await withApp { app in
             install(ViteAssets(manifest: manifest), entries: ["missing.ts"], on: app)
-        }) { app in
+
             let http = try app.testing()
             let missing = try await http.sendRequest(.GET, "/page")
             #expect(missing.status == .internalServerError)
@@ -106,11 +106,11 @@ import VaporTesting
             try FileManager.default.setAttributes([.modificationDate: timestamp], ofItemAtPath: manifest.path)
         }
         try deploy("a.js")
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.assetVersion = .viteManifest(assets)
             app.middleware.use(InertiaMiddleware())
             install(assets, entries: ["app.ts"], on: app)
-        }) { app in
+
             let http = try app.testing()
             let initial = try await http.sendRequest(.GET, "/page")
             let open = try #require(initial.body.string.range(of: #"<script data-page="app" type="application/json">"#))
@@ -143,7 +143,7 @@ import VaporTesting
         defer { try? FileManager.default.removeItem(at: directory) }
         let manifest = directory.appendingPathComponent("manifest.json")
         try #"{"app.ts":{"file":"first.js"}}"#.write(to: manifest, atomically: true, encoding: .utf8)
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.assetVersion = .viteManifest(manifest)
             app.inertia.rootViewRenderer = HTMLRootViewRenderer { context, request in
                 try #"{"app.ts":{"file":"second.js"}}"#.write(to: manifest, atomically: true, encoding: .utf8)
@@ -152,7 +152,7 @@ import VaporTesting
                 return "<head>\(tags)</head><body>\(context.pageScriptTag)\(context.appMountElement)</body>"
             }
             app.get("page") { $0.inertia.render("Page") }
-        }) { app in
+
             let first = try await app.testing().sendRequest(.GET, "/page")
             #expect(first.body.string.contains(#"src="/dist/first.js""#))
             let second = try await app.testing().sendRequest(.GET, "/page")

@@ -14,7 +14,7 @@ import VaporTesting
 
     @Test func fullVisitsAdvertiseDeferredGroupsAndPartialReloadsEvaluateOnlyRequestedPaths() async throws {
         let loads = Loads()
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("reports") { req in
                 req.inertia.render("Reports", props: [
                     "summary": .value("ready"),
@@ -22,7 +22,7 @@ import VaporTesting
                     "report.detail": .defer { await loads.record("detail") }.group("heavy"),
                 ])
             }
-        }) { app in
+
             try await app.testing().test(.GET, "/reports", headers: ["X-Inertia": "true"]) { res async throws in
                 let page = try #require(JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any])
                 #expect(page["deferredProps"] as? [String: [String]] == ["default": ["stats"], "heavy": ["report.detail"]])
@@ -46,7 +46,7 @@ import VaporTesting
 
     @Test func deferredRescueCanSupplyAFallbackOrMarkAPathForClientRetry() async throws {
         enum Failure: Error { case unavailable }
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("reports") { req in
                 req.inertia.render("Reports", props: [
                     "archive": .defer { throw Failure.unavailable }.rescue { error in
@@ -58,7 +58,7 @@ import VaporTesting
                     }.rescue(),
                 ])
             }
-        }) { app in
+
             for retry in [false, true] {
                 let headers: HTTPHeaders = [
                     "X-Inertia": "true", "X-Inertia-Partial-Component": "Reports",
@@ -83,7 +83,7 @@ import VaporTesting
 
     @Test func oncePropsHonorTheClientCacheUntilRefreshedOrExplicitlyRequested() async throws {
         let loads = Loads()
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("countries") { req in
                 req.inertia.render("Countries", props: [
                     "catalog": .once { await loads.record("catalog") }.as("countries:v3")
@@ -91,7 +91,7 @@ import VaporTesting
                     "revision": .once { _ in await loads.record("revision") }.fresh(true),
                 ])
             }
-        }) { app in
+
             for visit in 0...2 {
                 var headers: HTTPHeaders = ["X-Inertia": "true"]
                 if visit > 0 { headers.add(name: "X-Inertia-Except-Once-Props", value: "countries:v3, revision") }
@@ -122,14 +122,14 @@ import VaporTesting
 
     @Test func deferredAndOptionalOncePropsShareCacheMetadataAcrossVisits() async throws {
         let loads = Loads()
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("directory") { req in
                 req.inertia.render("Directory", props: [
                     "teams.list": .defer { await loads.record("teams") }.group("directory").once(as: "teams"),
                     "roles": .optional { await loads.record("roles") }.once(),
                 ])
             }
-        }) { app in
+
             for visit in 0...2 {
                 var headers: HTTPHeaders = ["X-Inertia": "true"]
                 if visit > 0 { headers.add(name: "X-Inertia-Except-Once-Props", value: "teams,roles") }
@@ -157,14 +157,14 @@ import VaporTesting
     }
 
     @Test func aPartialValueOrRescuedFailureDoesNotAdvertiseACompleteOnceProp() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("account") { req in
                 req.inertia.render("Account", props: [
                     "timezone": .once { ["name": "UTC", "offset": "0"] },
                     "region": .defer { throw Abort(.serviceUnavailable) }.rescue().once(),
                 ])
             }
-        }) { app in
+
             try await app.testing().test(.GET, "/account", headers: [
                 "X-Inertia": "true", "X-Inertia-Partial-Component": "Account",
                 "X-Inertia-Partial-Data": "timezone.name,region",

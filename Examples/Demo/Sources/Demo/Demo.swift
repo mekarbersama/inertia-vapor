@@ -77,6 +77,7 @@ enum Demo {
             </html>
             """
         }
+        app.inertia.configurePage = ShowcaseMetadata.configure
         app.inertia.onError = { @Sendable request, status in
             request.inertia.render("ErrorPage", props: ["status": .value(status.code)])
         }
@@ -84,7 +85,6 @@ enum Demo {
         app.middleware.use(FileMiddleware(publicDirectory: publicDirectory))
         app.middleware.use(DemoSessionCookies(secure: secureCookies))
         app.middleware.use(app.sessions.middleware)
-        app.middleware.use(ShowcaseMetadata())
         app.middleware.use(InertiaMiddleware())
         app.middleware.use(DemoSessionAuth(live: live))
         try app.register(collection: AuthRoutes(live: live))

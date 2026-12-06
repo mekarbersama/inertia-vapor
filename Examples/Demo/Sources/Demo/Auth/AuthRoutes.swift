@@ -61,10 +61,7 @@ struct AuthRoutes: RouteCollection {
 
         let session = request.session
         let intended = session.data["auth.intended"] ?? "/dashboard"
-        if let old = session.id {
-            try await request.application.sessions.driver.deleteSession(old, for: request).get()
-            session.id = nil
-        }
+        try await rotateSession(on: request)
         session.data = [
             DemoSession.userID: try String(user.requireID()),
             DemoSession.lastActivity: String(Date.now.timeIntervalSince1970),
@@ -80,8 +77,16 @@ struct AuthRoutes: RouteCollection {
     private func logout(_ request: Request) async throws -> Response {
         if let session = request.session.id { await live.disconnect(session: session) }
         request.auth.logout(DemoUser.self)
-        request.session.data = .init()
-        request.session.destroy()
+        try await rotateSession(on: request)
+        request.session.data = [DemoSession.csrf: DemoSession.newToken()]
+        request.inertia.clearHistory()
         return request.redirect(to: "/login")
+    }
+
+    private func rotateSession(on request: Request) async throws {
+        if let id = request.session.id {
+            try await request.application.sessions.driver.deleteSession(id, for: request).get()
+            request.session.id = nil
+        }
     }
 }

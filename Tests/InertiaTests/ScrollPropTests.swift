@@ -19,7 +19,7 @@ import VaporTesting
     }
 
     @Test func scrollPropsRespectMergeIntentAndResetWithNumericPagesAndStringCursors() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("search") { req in
                 let props: InertiaProps = [
                     "contacts": .scroll(NumberedPage(data: [1, 2])),
@@ -27,7 +27,7 @@ import VaporTesting
                 ]
                 return req.inertia.render("Search", props: props)
             }
-        }) { app in
+
             for intent in ["", "append", "prepend"] {
                 var headers: HTTPHeaders = ["X-Inertia": "true"]
                 if !intent.isEmpty {

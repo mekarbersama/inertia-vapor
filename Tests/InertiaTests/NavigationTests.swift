@@ -5,12 +5,12 @@ import VaporTesting
 
 @Suite struct NavigationTests {
     @Test func versionMismatchReloadsOnlyStaleGetVisits() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.assetVersion = "release-2"
             app.middleware.use(InertiaMiddleware())
             app.get("page") { req in req.inertia.render("Page") }
             app.post("page") { req in req.inertia.render("Page") }
-        }) { app in
+
             for version in [nil, "release-1"] as [String?] {
                 var headers: HTTPHeaders = ["X-Inertia": "true"]
                 if let version { headers.add(name: "X-Inertia-Version", value: version) }
@@ -40,7 +40,7 @@ import VaporTesting
     }
 
     @Test func mutationRedirectsUseSeeOther() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             for method in [HTTPMethod.PUT, .PATCH, .DELETE, .POST] {
                 for status in [HTTPResponseStatus.movedPermanently, .found] {
@@ -49,7 +49,7 @@ import VaporTesting
                     }
                 }
             }
-        }) { app in
+
             for method in [HTTPMethod.PUT, .PATCH, .DELETE, .POST] {
                 for status in [HTTPResponseStatus.movedPermanently, .found] {
                     try await app.testing().test(method, "/\(status.code)", headers: ["X-Inertia": "true"]) { res async in
@@ -65,12 +65,12 @@ import VaporTesting
     }
 
     @Test func emptyVisitsRedirectBackUnlessPrecognitive() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             app.get("empty") { _ in Response(status: .ok) }
             app.get("no-content") { _ in Response(status: .noContent) }
             app.get("content") { _ in "OK" }
-        }) { app in
+
             for (path, status) in [("/empty", HTTPResponseStatus.ok), ("/no-content", .noContent)] {
                 try await app.testing().test(.GET, path, headers: ["X-Inertia": "true", "Referer": "/previous?q=1"]) { res async in
                     #expect(res.status == .seeOther)
@@ -91,11 +91,11 @@ import VaporTesting
     }
 
     @Test func redirectBackUsesASameOriginLocationOrTheConfiguredFallback() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             app.get("back") { req in req.inertia.redirectBack() }
             app.get("override") { req in req.inertia.redirectBack(fallback: "/settings") }
-        }) { app in
+
             try await app.testing().test(.GET, "/back") { res async in
                 #expect(res.headers.first(name: .location) == "/")
             }
@@ -127,10 +127,10 @@ import VaporTesting
     }
 
     @Test func externalRedirectSelectsTheVisitProtocol() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             app.get("out") { req in req.inertia.location("https://docs.example/guide") }
-        }) { app in
+
             try await app.testing().test(.GET, "/out", headers: ["X-Inertia": "true"]) { res async in
                 #expect(res.status == .conflict)
                 #expect(res.headers.first(name: "X-Inertia-Location") == "https://docs.example/guide")
@@ -146,7 +146,7 @@ import VaporTesting
     }
 
     @Test func responseAndRequestHistoryDirectivesOverrideTheGlobalDefault() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             app.get("default") { req in req.inertia.render("Home") }
             app.get("private") { req in
@@ -159,7 +159,7 @@ import VaporTesting
                 return req.inertia.render("Public").encryptHistory(false).clearHistory()
             }
             app.get("secure") { req in req.inertia.render("Secure").encryptHistory(true) }
-        }) { app in
+
             for (global, path, encrypt, clear) in [
                 (false, "/default", false, false), (true, "/default", true, false),
                 (false, "/private", true, true), (true, "/plain", false, true),
@@ -178,7 +178,7 @@ import VaporTesting
     @Test func errorPagesRetainTheirHTTPStatus() async throws {
         struct HandlerFailure: Error {}
 
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware(onError: { req, status in
                 req.inertia.render("Errors/Show", props: ["status": .value(status.code)])
             }))
@@ -186,7 +186,7 @@ import VaporTesting
             app.get("unavailable") { _ in Response(status: .serviceUnavailable) }
             app.get("failure") { _ throws -> Response in throw HandlerFailure() }
             app.get("teapot") { _ throws -> Response in throw Abort(.imATeapot) }
-        }) { app in
+
             for (path, status) in [
                 ("/missing", HTTPResponseStatus.notFound), ("/forbidden", .forbidden),
                 ("/unavailable", .serviceUnavailable), ("/failure", .internalServerError),
@@ -210,15 +210,33 @@ import VaporTesting
     }
 
     @Test func middlewarePreservesExistingVaryFieldsOnNegotiatedVisits() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             app.get("blank") { _ in Response(headers: ["Vary": "Accept-Language"]) }
-        }) { app in
+
             for headers in [HTTPHeaders(), ["X-Inertia": "true"]] {
                 try await app.testing().test(.GET, "/blank", headers: headers) { res async in
                     let vary = res.headers[canonicalForm: .vary].map { String($0).lowercased() }
                     #expect(vary.contains("accept-language"))
                     #expect(vary.contains("x-inertia"))
+                }
+            }
+        }
+    }
+
+    @Test func visitsFollowFragmentRedirectsThroughTheClient() async throws {
+        try await withApp { app in
+            app.middleware.use(InertiaMiddleware())
+            for method in [HTTPMethod.GET, .POST] {
+                app.on(method, "target") { $0.redirect(to: "/next#section") }
+            }
+            for method in [HTTPMethod.GET, .POST] {
+                for (headers, intercept): (HTTPHeaders, Bool) in [
+                    (["X-Inertia": "true"], true), (["X-Inertia": "true", "Purpose": "prefetch"], false), ([:], false),
+                ] {
+                    let response = try await app.testing().sendRequest(method, "/target", headers: headers)
+                    #expect(response.status == (intercept ? .conflict : .seeOther))
+                    #expect(response.headers.first(name: intercept ? "X-Inertia-Redirect" : "Location") == "/next#section")
                 }
             }
         }

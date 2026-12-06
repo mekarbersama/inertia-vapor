@@ -11,6 +11,12 @@ public struct InertiaMiddleware: AsyncMiddleware {
     }
 
     public func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
+        try await PageDelivery.track(on: request) {
+            try await handle(request, chainingTo: next)
+        }
+    }
+
+    private func handle(_ request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         if request.inertia.isInertiaVisit, request.method == .GET,
            let version = try await request.inertia.assetVersion(),
            request.headers.first(name: "X-Inertia-Version") != version {
@@ -19,8 +25,6 @@ public struct InertiaMiddleware: AsyncMiddleware {
             return reload
         }
 
-        request.storage[PageDelivery.self] = .waiting
-        defer { request.storage[PageDelivery.self] = nil }
         let response: Response
         do {
             response = try await next.respond(to: request)
@@ -33,16 +37,16 @@ public struct InertiaMiddleware: AsyncMiddleware {
             let status = (error as? any AbortError)?.status ?? .internalServerError
             guard let page = try await errorPage(for: status, on: request) else { throw error }
             request.logger.report(error: error)
-            return try PageDelivery.finish(page, on: request)
+            return page
         }
         if let page = try await errorPage(for: response.status, on: request) {
-            return try PageDelivery.finish(page, on: request)
+            return page
         }
         let vary = response.headers[canonicalForm: .vary]
         if !vary.contains(where: { $0 == "*" || $0.lowercased() == "x-inertia" }) {
             response.headers.add(name: .vary, value: "X-Inertia")
         }
-        guard request.inertia.isInertiaVisit else { return try PageDelivery.finish(response, on: request) }
+        guard request.inertia.isInertiaVisit else { return response }
 
         if [.ok, .noContent].contains(response.status), response.body.count == 0,
            request.headers.first(name: "Precognition") != "true" {
@@ -53,7 +57,15 @@ public struct InertiaMiddleware: AsyncMiddleware {
            [.PUT, .PATCH, .DELETE].contains(request.method) {
             response.status = .seeOther
         }
-        return try PageDelivery.finish(response, on: request)
+        if [301, 302, 303, 307, 308].contains(response.status.code),
+           let location = response.headers.first(name: .location), location.contains("#"),
+           request.headers.first(name: "Purpose")?.lowercased() != "prefetch" {
+            response.status = .conflict
+            response.headers.remove(name: .location)
+            response.headers.replaceOrAdd(name: "X-Inertia-Redirect", value: location)
+            response.body = .empty
+        }
+        return response
     }
 
     private func errorPage(for status: HTTPResponseStatus, on request: Request) async throws -> Response? {
