@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     products: [
         .library(name: "Inertia", targets: ["Inertia"]),
+        .library(name: "InertiaTesting", targets: ["InertiaTesting"]),
         .library(name: "InertiaLeaf", targets: ["InertiaLeaf"]),
     ],
     dependencies: [
@@ -20,6 +21,15 @@ let package = Package(
             .product(name: "Leaf", package: "leaf"),
             .product(name: "LeafKit", package: "leaf-kit"),
             .product(name: "Vapor", package: "vapor"),
+        ]),
+        .target(name: "InertiaTesting", dependencies: [
+            "Inertia",
+            .product(name: "VaporTesting", package: "vapor"),
+        ]),
+        .testTarget(name: "InertiaTestingTests", dependencies: [
+            "Inertia",
+            "InertiaTesting",
+            .product(name: "VaporTesting", package: "vapor"),
         ]),
         .testTarget(name: "InertiaLeafTests", dependencies: [
             "Inertia",
