@@ -1,3 +1,5 @@
+import Fluent
+import Foundation
 import InertiaTesting
 import Testing
 import VaporTesting
@@ -84,6 +86,9 @@ extension FeatureTests {
         try await withDemo { app in
             let client = try app.testing()
             let headers = try await login(app)
+            // Exercise the ID tie-breaker at a time SQLite's default Date decoder rounds up.
+            let timestamp = Date(timeIntervalSince1970: 1_800_000_000.000_000_7)
+            try await Contact.query(on: app.db).set(\.$createdAt, to: timestamp).update()
             let path = "/features/data-loading/infinite-scroll"
             let first = try AssertableInertia(await client.sendRequest(.GET, path, headers: headers))
             first.component("Features/DataLoading/InfiniteScroll").has("contacts.data", count: 10)

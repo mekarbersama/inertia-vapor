@@ -14,7 +14,7 @@ import VaporTesting
 
     @Test func evaluatesOnlySelectedClosuresAndAlwaysProps() async throws {
         let counts = Counts()
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.share(["site": .value("store")])
             app.get("reports") { req in
                 req.inertia.render("Reports", props: [
@@ -23,7 +23,7 @@ import VaporTesting
                     "counter": .always { _ in await counts.load("counter") },
                 ])
             }
-        }) { app in
+
             let cases: [(String, String?, String?, [String: Int])] = [
                 ("Other", "details", nil, ["slow": 1, "counter": 1]),
                 ("Reports", "details", "counter", ["details": 1, "counter": 2]),
@@ -53,7 +53,7 @@ import VaporTesting
             let internalID = 42
         }
         let counts = Counts()
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("account") { req in
                 req.inertia.render("Account", props: [
                     "settings": .value(Settings()),
@@ -66,7 +66,7 @@ import VaporTesting
                     ]),
                 ])
             }
-        }) { app in
+
             let headers: HTTPHeaders = ["X-Inertia": "true", "X-Inertia-Partial-Component": "Account",
                 "X-Inertia-Partial-Data": "settings.display, profile.contact.email",
                 "X-Inertia-Partial-Except": "settings.display.width"]
@@ -77,6 +77,48 @@ import VaporTesting
                 #expect(props["profile"] as? [String: [String: Int]] == ["contact": ["email": 1]])
             }
             #expect(await counts.values == ["email": 1])
+        }
+    }
+
+    @Test func indexedArrayPathsKeepPositionsAndFilterMembers() async throws {
+        struct Team: Encodable {
+            let members = [["name": "One", "email": "first"], ["name": "Two", "email": "second"]]
+        }
+        try await withApp { app in
+            app.get { $0.inertia.render("Team", props: ["team": .value(Team())]) }
+            let client = try app.testing()
+            let base: HTTPHeaders = ["X-Inertia": "true", "X-Inertia-Partial-Component": "Team"]
+            for (header, path, expected) in [
+                ("X-Inertia-Partial-Data", "team.members.1.name", [nil, ["name": "Two"]]),
+                ("X-Inertia-Partial-Except", "team.members.0.email", [["name": "One"], ["name": "Two", "email": "second"]]),
+            ] {
+                var headers = base
+                headers.add(name: header, value: path)
+                let response = try await client.sendRequest(.GET, "/", headers: headers)
+                struct Page: Decodable {
+                    struct Props: Decodable {
+                        struct Team: Decodable { let members: [[String: String]?] }
+                        let team: Team
+                    }
+                    let props: Props
+                }
+                #expect(try response.content.decode(Page.self).props.team.members == expected)
+            }
+        }
+    }
+
+    @Test func pageOverlayKeepsDisjointSharedAlwaysChildrenOnPartialReloads() async throws {
+        try await withApp { app in
+            app.inertia.share(["profile.revision": .always { 12 }, "profile.nickname": .always { "old" }])
+            app.get { req in
+                req.inertia.render("Team", props: ["profile": .value(["nickname": "new"])])
+            }
+            let response = try await app.testing().sendRequest(.GET, "/", headers: [
+                "X-Inertia": "true", "X-Inertia-Partial-Component": "Team", "X-Inertia-Partial-Data": "other",
+            ])
+            let page = try #require(JSONSerialization.jsonObject(with: Data(response.body.readableBytesView)) as? [String: Any])
+            let props = try #require(page["props"] as? [String: Any])
+            #expect(props["profile"] as? [String: Int] == ["revision": 12])
         }
     }
 }

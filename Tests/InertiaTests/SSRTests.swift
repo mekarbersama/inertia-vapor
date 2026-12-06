@@ -18,7 +18,7 @@ import VaporTesting
     }
 
     @Test func initialVisitPostsThePageAndRendersTheSSRHeadAndMount() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.ssr = .init()
             app.clients.use { app in
                 StubClient(eventLoop: app.eventLoopGroup.next()) { request in
@@ -38,7 +38,7 @@ import VaporTesting
                 }
             }
             app.get("products") { req in req.inertia.render("Products", props: ["name": .value("<Lamp>")]) }
-        }) { app in
+
             try await app.testing().test(.GET, "/products?featured=1") { res async in
                 #expect(res.status == .ok)
                 #expect(res.body.string.contains("<title data-inertia>Products</title></head>"))
@@ -49,7 +49,7 @@ import VaporTesting
     }
 
     @Test func officialRendererBodyHydratesWithOneEscapedPageScript() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.ssr = .init(endpoint: "http://localhost:5173/__inertia_ssr", timeout: .milliseconds(75))
             app.clients.use { app in
                 StubClient(eventLoop: app.eventLoopGroup.next()) { request in
@@ -62,7 +62,7 @@ import VaporTesting
                 }
             }
             app.get { req in req.inertia.render("Home", props: ["label": .value("<!")]) }
-        }) { app in
+
             try await app.testing().test(.GET, "/") { res async in
                 #expect(res.status == .ok)
                 #expect(res.body.string.components(separatedBy: #"data-page="app""#).count == 2)
@@ -78,7 +78,7 @@ import VaporTesting
     }
 
     @Test func inertiaVisitsAndFilteredInitialVisitsBypassSSR() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.ssr = .init(routeFilter: { $0.url.path == "/public" })
             app.clients.use { app in
                 StubClient(eventLoop: app.eventLoopGroup.next()) { _ in
@@ -88,7 +88,7 @@ import VaporTesting
             }
             app.inertia("public", component: "Public")
             app.inertia("admin", component: "Admin")
-        }) { app in
+
             try await app.testing().test(.GET, "/public", headers: ["X-Inertia": "true"]) { res async in
                 #expect(res.status == .ok)
                 #expect(res.headers.contentType == .json)
@@ -131,7 +131,7 @@ import VaporTesting
 
     @Test(arguments: Failure.allCases) func ssrFailuresLogAndFallBackToClientRendering(_ failure: Failure) async throws {
         _ = try await confirmation("SSR fallback logs a structured warning") { warned in
-            try await withApp(configure: { app in
+            try await withApp { app in
                 app.inertia.ssr = .init()
                 app.logger = Logger(label: "ssr-test") { label in
                     let capture = WarningCapture { metadata in
@@ -144,7 +144,7 @@ import VaporTesting
                 }
                 app.clients.use { StubClient(eventLoop: $0.eventLoopGroup.next()) { _ in try failure.response() } }
                 app.get { $0.inertia.render("Home") }
-            }) { app in
+
                 try await app.testing().test(.GET, "/") { res async in
                     #expect(res.status == .ok)
                     #expect(res.body.string.contains(#"<script data-page="app" type="application/json">"#))
@@ -155,11 +155,11 @@ import VaporTesting
     }
 
     @Test(arguments: Failure.allCases) func strictSSRPropagatesRendererFailures(_ failure: Failure) async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.ssr = .init(throwOnError: true)
             app.clients.use { StubClient(eventLoop: $0.eventLoopGroup.next()) { _ in try failure.response() } }
             app.get { $0.inertia.render("Home") }
-        }) { app in
+
             try await app.testing().test(.GET, "/") { res async in
                 #expect(res.status.code >= 500)
                 #expect(!res.body.string.contains(#"<div id="app">"#))

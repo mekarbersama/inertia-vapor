@@ -68,7 +68,7 @@ struct PropResolver {
             let path = prefix + key
             if let previous = props[key] as? any ObjectPropSource,
                let next = prop as? any ObjectPropSource,
-               includes(path) || (previous is ObjectProp && next is ObjectProp),
+               includes(path) || (previous as? ObjectProp)?.containsAlways == true,
                let additions = try next.properties(encoder: encoder),
                var children = try previous.properties(encoder: encoder) {
                 try overlay(additions, onto: &children, prefix: path + ".")
@@ -140,6 +140,14 @@ struct PropResolver {
     }
 
     private func filter(_ value: JSONValue, path: String) -> JSONValue {
+        guard !includesWholeProp(path) else { return value }
+        if case .array(let elements) = value {
+            // Preserve the index addressed by the client when earlier elements are excluded.
+            return .array(elements.enumerated().map { index, child in
+                let childPath = path + "." + String(index)
+                return includes(childPath) ? filter(child, path: childPath) : .null
+            })
+        }
         guard case .object(let properties) = value else { return value }
         var included = [String: JSONValue]()
         for (key, child) in properties {
@@ -155,6 +163,10 @@ private protocol ObjectPropSource {
 }
 
 extension ObjectProp: ObjectPropSource {
+    fileprivate var containsAlways: Bool {
+        children.values.contains { $0 is AlwaysProp || ($0 as? ObjectProp)?.containsAlways == true }
+    }
+
     fileprivate func properties(encoder: JSONEncoder) throws -> InertiaProps? { children }
 }
 

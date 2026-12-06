@@ -53,7 +53,8 @@ final class Contact: Model, @unchecked Sendable {
     @Field(key: "is_favorite")
     var isFavorite: Bool
 
-    @Timestamp(key: "created_at", on: .create)
+    // SQLite stores this ordering key as a REAL. Decode its exact Unix value for pagination.
+    @Timestamp(key: "created_at", on: .create, format: .unix)
     var createdAt: Date?
 
     @Timestamp(key: "updated_at", on: .update)

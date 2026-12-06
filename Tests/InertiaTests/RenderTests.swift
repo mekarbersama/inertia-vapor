@@ -5,11 +5,11 @@ import VaporTesting
 
 @Suite struct RenderTests {
     @Test func inertiaVisitReturnsThePageObject() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("reports") { req in
                 req.inertia.render("Reports/Index", props: ["count": .value(7)])
             }
-        }) { app in
+
             try await app.testing().test(.GET, "/reports?q=last%20week&q=today", headers: ["X-Inertia": "true"]) { res async throws in
                 #expect(res.status == .ok)
                 #expect(res.headers.contentType == .json)
@@ -26,11 +26,11 @@ import VaporTesting
 
     @Test func initialVisitEmbedsAnEscapedPageObjectAndMount() async throws {
         let message = "</script><b>Hello</b>"
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.get("home") { req in
                 req.inertia.render("Home", props: ["message": .value(message)])
             }
-        }) { app in
+
             try await app.testing().test(.GET, "/home", headers: ["X-Inertia": "false"]) { res async throws in
                 #expect(res.status == .ok)
                 #expect(res.headers.contentType == .html)
@@ -55,7 +55,7 @@ import VaporTesting
 
     @Test func structPropsUseTheConfiguredEncoder() async throws {
         for custom in [false, true] {
-            try await withApp(configure: { app in
+            try await withApp { app in
                 if custom {
                     let encoder = JSONEncoder()
                     encoder.dateEncodingStrategy = .secondsSince1970
@@ -63,7 +63,7 @@ import VaporTesting
                     app.inertia.jsonEncoder = encoder
                 }
                 app.get("event") { req in req.inertia.render("Event", props: Event()) }
-            }) { app in
+
                 try await app.testing().test(.GET, "/event", headers: ["X-Inertia": "true"]) { res async throws in
                     let page = try #require(JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any])
                     let props = try #require(page["props"] as? [String: Any])
@@ -78,7 +78,7 @@ import VaporTesting
     }
 
     @Test func rootViewReceivesViewDataAndCustomStatus() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.rootViewRenderer = HTMLRootViewRenderer { context, _ in
                 let title = context.viewData["title"] as? String ?? ""
                 let lang = context.viewData["lang"] as? String ?? ""
@@ -91,7 +91,7 @@ import VaporTesting
                 req.inertia.render("Missing").withViewData(["lang": "en", "title": "old"])
                     .status(.notFound).withViewData(["title": "Server-only title"])
             }
-        }) { app in
+
             try await app.testing().test(.GET, "/missing") { res async throws in
                 #expect(res.status == .notFound)
                 #expect(res.body.string.contains(#"<html lang="en"><head><title>Server-only title</title></head>"#))
@@ -106,9 +106,9 @@ import VaporTesting
     }
 
     @Test func staticRouteRendersItsComponentAndProps() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia("info", "about", component: "About", props: ["revision": .value(3)])
-        }) { app in
+
             try await app.testing().test(.GET, "/info/about", headers: ["X-Inertia": "true"]) { res async throws in
                 #expect(res.status == .ok)
                 let page = try #require(JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any])
@@ -125,12 +125,12 @@ import VaporTesting
             init?(intValue: Int) { return nil }
         }
 
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.inertia.jsonEncoder.keyEncodingStrategy = .custom { keys in
                 UppercaseKey(stringValue: keys.last!.stringValue)
             }
             app.get("events") { req in req.inertia.render("Events", props: Event()) }
-        }) { app in
+
             try await app.testing().test(.GET, "/events", headers: ["X-Inertia": "true"]) { res async throws in
                 let page = try #require(JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any])
                 #expect(page["component"] as? String == "Events")

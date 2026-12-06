@@ -12,7 +12,7 @@ import VaporTesting
     }
 
     @Test func capturesVaporValidationOnlyOnInertiaVisitsWhenEnabled() async throws {
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(app.sessions.middleware)
             app.middleware.use(InertiaMiddleware())
             app.post("account") { req in
@@ -20,7 +20,7 @@ import VaporTesting
                 return "Created"
             }
             app.get("form") { req in req.inertia.render("Form") }
-        }) { app in
+
             var headers: HTTPHeaders = ["Content-Type": "application/json", "X-Inertia": "true",
                 "Referer": "/form", "X-Inertia-Error-Bag": "profile"]
             let input = ByteBuffer(string: #"{"email":"invalid"}"#)
@@ -46,9 +46,9 @@ import VaporTesting
         static func validations(_ rules: inout Validations) {
             rules.add("profile") { nested in
                 nested.add("email", as: String.self, is: .email, customFailureDescription: "Invalid email")
-                nested.add("password", as: String.self, is: .custom("password") { value in
+                nested.add("password", as: String.self, is: .init { value in
                     passwordChecks.withLockedValue { $0 += 1 }
-                    return value.count >= 8
+                    return Validator<String>.count(8...).validate(value)
                 }, customFailureDescription: "Too short")
             }
         }
@@ -56,14 +56,14 @@ import VaporTesting
 
     @Test func precognitionRunsOnlySelectedRulesAndStopsBeforeHandlerWrites() async throws {
         let writes = NIOLockedValueBox(0)
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             app.post("signup") { req in
                 try req.inertia.validate(Signup.self)
                 writes.withLockedValue { $0 += 1 }
                 return "Created"
             }
-        }) { app in
+
             var headers: HTTPHeaders = ["Precognition": "true", "Precognition-Validate-Only": "profile.email",
                 "Content-Type": "application/json"]
             let badEmail = ByteBuffer(string: #"{"profile":{"email":"invalid","password":"short"}}"#)
@@ -93,7 +93,7 @@ import VaporTesting
 
     @Test func customAsyncValidationReceivesSelectedFieldsAndStopsTheHandler() async throws {
         let checked = NIOLockedValueBox<[Set<String>?]>([])
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             app.post("custom") { req async throws -> String in
                 try await req.inertia.validate { fields in
@@ -103,7 +103,7 @@ import VaporTesting
                 }
                 return "Created"
             }
-        }) { app in
+
             var headers: HTTPHeaders = ["Precognition": "true", "Precognition-Validate-Only": "name"]
             let success = try await app.testing().sendRequest(.POST, "/custom", headers: headers)
             #expect(success.status == .noContent)
@@ -127,13 +127,13 @@ import VaporTesting
                 }
             }
         }
-        try await withApp(configure: { app in
+        try await withApp { app in
             app.middleware.use(InertiaMiddleware())
             app.post("profile") { req in
                 try req.inertia.validate(Profile.self)
                 return "Updated"
             }
-        }) { app in
+
             let response = try await app.testing().sendRequest(.POST, "/profile", headers: [
                 "Content-Type": "application/json", "Precognition": "true", "Precognition-Validate-Only": "profile.email",
             ], body: ByteBuffer(string: #"{"profile":{"email":"test@example.org"}}"#))
