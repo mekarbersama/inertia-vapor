@@ -1,6 +1,8 @@
 import Vapor
 
 public struct InertiaRootViewContext: Sendable {
+    static let pageScriptOpeningTag = #"<script data-page="app" type="application/json">"#
+
     public let pageScriptTag: String
     public let appMountElement: String
     public let ssrHead: String

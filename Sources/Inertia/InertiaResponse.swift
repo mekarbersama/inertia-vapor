@@ -90,11 +90,12 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
             return Response(status: responseStatus, headers: headers, body: .init(data: json))
         }
 
+        let renderedPage = try await configuration.ssr?.render(page: json, on: request)
         let scriptJSON = String(decoding: json, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
         let context = InertiaRootViewContext(
-            pageScriptTag: #"<script data-page="app" type="application/json">\#(scriptJSON)</script>"#,
-            appMountElement: #"<div id="app"></div>"#,
-            ssrHead: "",
+            pageScriptTag: InertiaRootViewContext.pageScriptOpeningTag + scriptJSON + "</script>",
+            appMountElement: renderedPage?.mountElement ?? #"<div id="app"></div>"#,
+            ssrHead: renderedPage?.head.joined(separator: "\n") ?? "",
             page: page,
             viewData: viewData
         )
