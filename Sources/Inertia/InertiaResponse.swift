@@ -39,14 +39,19 @@ public struct InertiaPage: Encodable, Sendable {
     public let encryptHistory: Bool
     public let clearHistory: Bool
 
+    let flash: [String: JSONValue]?
+    public let preserveFragment: Bool
+
     public let sharedProps: [String]?
 
     private enum CodingKeys: String, CodingKey {
-        case component, props, url, version, sharedProps, encryptHistory, clearHistory
+        case component, props, url, version, sharedProps, encryptHistory, clearHistory, flash, preserveFragment
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(flash, forKey: .flash)
+        if preserveFragment { try container.encode(true, forKey: .preserveFragment) }
         try container.encodeIfPresent(sharedProps, forKey: .sharedProps)
         try container.encode(component, forKey: .component)
         try container.encode(props, forKey: .props)
@@ -62,8 +67,22 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
     let props: PageProps
     var historyEncryption: Bool?
     var clearsHistory = false
+    var preservesFragment = false
+    var flashValues: [String: any Encodable & Sendable] = [:]
     var responseStatus: HTTPResponseStatus = .ok
     var viewData: [String: any Encodable & Sendable] = [:]
+
+    public func flash(_ key: String, _ value: some Encodable & Sendable) -> Self {
+        var response = self
+        response.flashValues[key] = value
+        return response
+    }
+
+    public func preserveFragment() -> Self {
+        var response = self
+        response.preservesFragment = true
+        return response
+    }
 
     public func status(_ status: HTTPResponseStatus) -> Self {
         var response = self
@@ -88,11 +107,21 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         let sharedKeys = configuration.exposeSharedPropKeys && !shared.isEmpty ? shared.keys.sorted() : nil
         var declarations = shared
         try resolver.overlay(props.declarations(using: resolver), onto: &declarations)
-        let values = try await resolver.resolve(declarations)
+        // Validation errors are reserved and always included, even on a Partial Reload.
+        declarations.removeValue(forKey: "errors")
+        var values = try await resolver.resolve(declarations)
+        let transient = try TransientState.load(from: configuration.flashStore, on: request)
+        var flash = transient?.flash ?? [:]
+        for (key, value) in flashValues {
+            flash[key] = try JSONDecoder().decode(JSONValue.self, from: configuration.jsonEncoder.encode(value))
+        }
+        values["errors"] = .object(transient?.errors ?? [:])
         let page = InertiaPage(
             component: component, props: values, url: url, version: try await request.inertia.assetVersion(),
             encryptHistory: historyEncryption ?? request.storage[EncryptHistoryKey.self] ?? configuration.encryptHistory,
             clearHistory: clearsHistory || request.storage[ClearHistoryKey.self] == true,
+            flash: flash.isEmpty ? nil : flash,
+            preserveFragment: preservesFragment || transient?.preserveFragment == true,
             sharedProps: sharedKeys
         )
         let json = try JSONEncoder().encode(page)
@@ -100,7 +129,9 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         if request.inertia.isInertiaVisit {
             headers.contentType = .json
             headers.add(name: "X-Inertia", value: "true")
-            return Response(status: responseStatus, headers: headers, body: .init(data: json))
+            let response = Response(status: responseStatus, headers: headers, body: .init(data: json))
+            if transient != nil { try PageDelivery.rendered(response, store: configuration.flashStore, on: request) }
+            return response
         }
 
         let renderedPage = try await configuration.ssr?.render(page: json, on: request)
@@ -114,6 +145,8 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         )
         let html = try await configuration.rootViewRenderer.render(context, on: request)
         headers.contentType = .html
-        return Response(status: responseStatus, headers: headers, body: .init(string: html))
+        let response = Response(status: responseStatus, headers: headers, body: .init(string: html))
+        if transient != nil { try PageDelivery.rendered(response, store: configuration.flashStore, on: request) }
+        return response
     }
 }

@@ -3,6 +3,10 @@ import Vapor
 public struct InertiaConfiguration: Sendable {
     public var onError: InertiaMiddleware.ErrorHandler?
 
+    public var captureValidationsError = true
+
+    public var flashStore: any InertiaFlashStore = InertiaSessionFlashStore()
+
     public var encryptHistory = false
 
     public var redirectBackFallback = "/"
