@@ -11,6 +11,12 @@ public struct InertiaConfiguration: Sendable {
 
     public var rootViewRenderer: any RootViewRenderer = HTMLRootViewRenderer()
 
+    /// Set a configuration to pre-render matching Initial Visits with an external SSR server.
+    public var ssr: InertiaSSRConfiguration?
+
+    public var exposeSharedPropKeys = true
+    var shares: [InertiaShare] = []
+
     public var jsonEncoder: JSONEncoder
 
     public init() {
