@@ -4,6 +4,7 @@ struct PropResolver {
     let request: Request
     let encoder: JSONEncoder
     let isPartial: Bool
+    let resetProps: Set<String>
     let cachedOnceKeys: Set<String>
     let only: Set<String>?
     let except: Set<String>
@@ -13,6 +14,7 @@ struct PropResolver {
         self.encoder = encoder
         isPartial = component != nil && request.inertia.isInertiaVisit
             && request.headers.first(name: "X-Inertia-Partial-Component") == component
+        resetProps = Self.names(in: request.headers, header: "X-Inertia-Reset") ?? []
         cachedOnceKeys = request.inertia.isInertiaVisit
             ? Self.names(in: request.headers, header: "X-Inertia-Except-Once-Props") ?? [] : []
         only = Self.names(in: request.headers, header: "X-Inertia-Partial-Data")
@@ -88,7 +90,9 @@ struct PropResolver {
                 continue
             }
             let once = prop as? OnceProp
-            let base = once?.base ?? prop
+            let wrapped = once?.base ?? prop
+            let merge = wrapped as? any MergeDeclaration
+            let base = merge?.base ?? wrapped
             let always = base is AlwaysProp
             if !always {
                 guard includes(path) else { continue }
@@ -102,6 +106,7 @@ struct PropResolver {
                 }
                 if let deferred = base as? DeferredProp, !isPartial {
                     metadata.deferredProps[deferred.groupName, default: []].append(path)
+                    if !resetProps.contains(path) { merge?.plan.record(at: path, in: &metadata) }
                     continue
                 }
                 if base is OptionalProp && !explicitlyRequests(path) { continue }
@@ -114,6 +119,19 @@ struct PropResolver {
                 if let once { metadata.onceProps.removeValue(forKey: once.key ?? path) }
                 metadata.rescuedProps.append(path)
                 continue
+            }
+            if includesWholeProp(path), !resetProps.contains(path) {
+                merge?.plan.record(at: path, in: &metadata)
+            }
+            if let scroll = base as? ScrollProp, let source = value as? any Scrollable {
+                var page = source.scrollMetadata
+                page.reset = resetProps.contains(path)
+                metadata.scrollProps[path] = page
+                if includesWholeProp(path), !page.reset {
+                    let intent = request.headers.first(name: "X-Inertia-Infinite-Scroll-Merge-Intent")
+                    let direction: MergeDirection = intent == "prepend" ? .prepend : .append
+                    metadata.merges[direction, default: []].insert(path + "." + scroll.wrapper)
+                }
             }
             let json = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value))
             values[key] = always || !isPartial ? json : filter(json, path: path)
