@@ -6,6 +6,12 @@ public protocol InertiaFlashStore: Sendable {
     func write(_ document: String?, on request: Request) throws
 }
 
+/// Persists one-time page data in Vapor sessions. Install `app.sessions.middleware`
+/// before `InertiaMiddleware()` to allow a first write from a browser without a cookie.
+/// With route-group-only sessions, access `req.session` inside that group before its
+/// first flash write. Vapor exposes an existing session through `req.hasSession`,
+/// but does not expose whether a route group's session middleware has run.
+/// Reads on stateless routes are empty. Writes without a confirmed session log a warning.
 public struct InertiaSessionFlashStore: InertiaFlashStore {
     private let sessionKey = "inertia.transient.v1"
 
@@ -19,11 +25,18 @@ public struct InertiaSessionFlashStore: InertiaFlashStore {
     public func write(_ document: String?, on request: Request) {
         // Vapor creates the session lazily on the first request without a cookie.
         // Only initialize one for an explicit write when the global middleware is installed.
-        guard request.hasSession || (document != nil && request.application.middleware.resolve().contains { $0 is SessionsMiddleware }) else {
+        guard request.hasSession || (document != nil && canInitializeSession(on: request)) else {
             if document != nil { request.logger.warning("Inertia flash requires an active Vapor session") }
             return
         }
         request.session.data[sessionKey] = document
+    }
+
+    private func canInitializeSession(on request: Request) -> Bool {
+        guard request.storage[PageDelivery.self] != nil else { return false }
+        return request.application.middleware.resolve()
+            .prefix { !($0 is InertiaMiddleware) }
+            .contains { $0 is SessionsMiddleware }
     }
 }
 

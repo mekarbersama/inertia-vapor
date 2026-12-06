@@ -27,7 +27,7 @@ public struct InertiaMiddleware: AsyncMiddleware {
         } catch let result as PrecognitionResult {
             return try result.response()
         } catch let error as ValidationsError where request.inertia.isInertiaVisit && request.application.inertia.captureValidationsError {
-            try request.inertia.withErrors(error.fieldMessages)
+            try request.inertia.withErrors(error.fieldMessages())
             return request.inertia.redirectBack()
         } catch {
             let status = (error as? any AbortError)?.status ?? .internalServerError

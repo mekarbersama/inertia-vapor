@@ -90,4 +90,27 @@ import VaporTesting
             #expect(!next.body.string.contains("Retained"))
         }
     }
+
+    struct EarlyFlash: AsyncMiddleware {
+        func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
+            try request.inertia.flash("early", "Before Inertia middleware")
+            return try await next.respond(to: request)
+        }
+    }
+
+    @Test func earlyWritesCannotInitializeAnUnconfirmedSession() async throws {
+        try await withApp(configure: { app in
+            app.middleware.use(EarlyFlash())
+            app.middleware.use(app.sessions.middleware)
+            app.middleware.use(InertiaMiddleware())
+            app.get("check") { req in
+                try req.inertia.flash("safe", true)
+                return req.inertia.render("Check")
+            }
+        }) { app in
+            let response = try await app.testing().sendRequest(.GET, "/check", headers: ["X-Inertia": "true"])
+            let page = try #require(JSONSerialization.jsonObject(with: Data(response.body.readableBytesView)) as? [String: Any])
+            #expect(page["flash"] as? [String: Bool] == ["safe": true])
+        }
+    }
 }

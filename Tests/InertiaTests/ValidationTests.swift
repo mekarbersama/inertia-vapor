@@ -117,4 +117,27 @@ import VaporTesting
             #expect(checked.withLockedValue { $0 } == [Set(["name"]), Set(["email"]), nil])
         }
     }
+
+    @Test func unrequestedMissingChildCannotTriggerAnObjectLevelMessage() async throws {
+        struct Profile: Validatable {
+            static func validations(_ rules: inout Validations) {
+                rules.add("profile", customFailureDescription: "Invalid profile") { fields in
+                    fields.add("email", as: String.self, is: .email)
+                    fields.add("name", as: String.self, is: .count(2...))
+                }
+            }
+        }
+        try await withApp(configure: { app in
+            app.middleware.use(InertiaMiddleware())
+            app.post("profile") { req in
+                try req.inertia.validate(Profile.self)
+                return "Updated"
+            }
+        }) { app in
+            let response = try await app.testing().sendRequest(.POST, "/profile", headers: [
+                "Content-Type": "application/json", "Precognition": "true", "Precognition-Validate-Only": "profile.email",
+            ], body: ByteBuffer(string: #"{"profile":{"email":"test@example.org"}}"#))
+            #expect(response.status == .noContent)
+        }
+    }
 }

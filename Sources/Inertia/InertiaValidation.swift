@@ -18,22 +18,22 @@ enum PrecognitionResult: Error {
 }
 
 extension ValidationsError {
-    var fieldMessages: [String: String] {
+    func fieldMessages(matching fields: SelectedValidationFields? = nil) -> [String: String] {
         var messages: [String: String] = [:]
-        func collect(_ failures: [any ValidatorResult], path: [String]) {
+        func collect(_ failures: [any ValidatorResult], path: [String], parentMessage: String? = nil) {
             for case let failure as ValidationResult in failures where failure.isFailure {
                 let field = path + [failure.key.stringValue]
-                if failure.customFailureDescription == nil, let nested = failure.result as? ValidatorResults.Nested {
-                    collect(nested.results, path: field)
-                } else if failure.customFailureDescription == nil, let nested = failure.result as? ValidatorResults.NestedEach {
+                let key = field.joined(separator: ".")
+                guard fields?.includes(key) != false else { continue }
+                let message = parentMessage ?? failure.customFailureDescription
+                if fields != nil || message == nil, let nested = failure.result as? ValidatorResults.Nested {
+                    collect(nested.results, path: field, parentMessage: message)
+                } else if fields != nil || message == nil, let nested = failure.result as? ValidatorResults.NestedEach {
                     for (index, results) in nested.results.enumerated() {
-                        collect(results, path: field + [String(index)])
+                        collect(results, path: field + [String(index)], parentMessage: message)
                     }
-                } else {
-                    let key = field.joined(separator: ".")
-                    if messages[key] == nil {
-                        messages[key] = failure.customFailureDescription ?? failure.failureDescription ?? "Invalid value"
-                    }
+                } else if messages[key] == nil {
+                    messages[key] = message ?? failure.failureDescription ?? "Invalid value"
                 }
             }
         }
@@ -53,9 +53,8 @@ extension InertiaRequest {
         let fields = validationFields
         let rules = type.validations()
         let result = try fields?.validate(rules, on: request) ?? rules.validate(request: request)
-        let errors = result.error?.fieldMessages ?? [:]
-        let selected = errors.filter { fields?.includes($0.key) ?? true }
-        throw selected.isEmpty ? PrecognitionResult.success : PrecognitionResult.invalid(selected)
+        let errors = result.error?.fieldMessages(matching: fields) ?? [:]
+        throw errors.isEmpty ? PrecognitionResult.success : PrecognitionResult.invalid(errors)
     }
 }
 
@@ -75,7 +74,7 @@ extension InertiaRequest {
         do {
             errors = try await check(fields?.paths)
         } catch let error as ValidationsError where isPrecognition {
-            errors = error.fieldMessages
+            errors = error.fieldMessages(matching: fields)
         }
         if isPrecognition {
             let selected = errors.filter { fields?.includes($0.key) ?? true }
