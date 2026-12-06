@@ -41,6 +41,7 @@ public struct InertiaPage: Encodable, Sendable {
 
     let flash: [String: JSONValue]?
     public let preserveFragment: Bool
+    var propMetadata = PropMetadata()
 
     public let sharedProps: [String]?
 
@@ -52,6 +53,7 @@ public struct InertiaPage: Encodable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(flash, forKey: .flash)
         if preserveFragment { try container.encode(true, forKey: .preserveFragment) }
+        try propMetadata.encode(to: encoder)
         try container.encodeIfPresent(sharedProps, forKey: .sharedProps)
         try container.encode(component, forKey: .component)
         try container.encode(props, forKey: .props)
@@ -109,7 +111,8 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         try resolver.overlay(props.declarations(using: resolver), onto: &declarations)
         // Validation errors are reserved and always included, even on a Partial Reload.
         declarations.removeValue(forKey: "errors")
-        var values = try await resolver.resolve(declarations)
+        var metadata = PropMetadata()
+        var values = try await resolver.resolve(declarations, metadata: &metadata)
         let transient = try TransientState.load(from: configuration.flashStore, on: request)
         var flash = transient?.flash ?? [:]
         for (key, value) in flashValues {
@@ -122,7 +125,7 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
             clearHistory: clearsHistory || request.storage[ClearHistoryKey.self] == true,
             flash: flash.isEmpty ? nil : flash,
             preserveFragment: preservesFragment || transient?.preserveFragment == true,
-            sharedProps: sharedKeys
+            propMetadata: metadata, sharedProps: sharedKeys
         )
         let json = try JSONEncoder().encode(page)
         var headers: HTTPHeaders = ["Vary": "X-Inertia"]
