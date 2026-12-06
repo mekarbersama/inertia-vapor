@@ -39,6 +39,8 @@ public struct InertiaPage: Encodable, Sendable {
     public let encryptHistory: Bool
     public let clearHistory: Bool
 
+    var propMetadata = PropMetadata()
+
     public let sharedProps: [String]?
 
     private enum CodingKeys: String, CodingKey {
@@ -47,6 +49,7 @@ public struct InertiaPage: Encodable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try propMetadata.encode(to: encoder)
         try container.encodeIfPresent(sharedProps, forKey: .sharedProps)
         try container.encode(component, forKey: .component)
         try container.encode(props, forKey: .props)
@@ -88,12 +91,13 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         let sharedKeys = configuration.exposeSharedPropKeys && !shared.isEmpty ? shared.keys.sorted() : nil
         var declarations = shared
         try resolver.overlay(props.declarations(using: resolver), onto: &declarations)
-        let values = try await resolver.resolve(declarations)
+        var metadata = PropMetadata()
+        let values = try await resolver.resolve(declarations, metadata: &metadata)
         let page = InertiaPage(
             component: component, props: values, url: url, version: try await request.inertia.assetVersion(),
             encryptHistory: historyEncryption ?? request.storage[EncryptHistoryKey.self] ?? configuration.encryptHistory,
             clearHistory: clearsHistory || request.storage[ClearHistoryKey.self] == true,
-            sharedProps: sharedKeys
+            propMetadata: metadata, sharedProps: sharedKeys
         )
         let json = try JSONEncoder().encode(page)
         var headers: HTTPHeaders = ["Vary": "X-Inertia"]

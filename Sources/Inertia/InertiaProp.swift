@@ -66,7 +66,8 @@ public struct ObjectProp: InertiaProp {
 
     public func resolve(on request: Request) async throws -> any Encodable & Sendable {
         let resolver = PropResolver(request: request, component: nil, encoder: request.application.inertia.jsonEncoder)
-        return try await resolver.resolve(children)
+        var metadata = PropMetadata()
+        return try await resolver.resolve(children, metadata: &metadata)
     }
 }
 
