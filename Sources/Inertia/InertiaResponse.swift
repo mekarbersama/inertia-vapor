@@ -37,12 +37,15 @@ public struct InertiaPage: Encodable, Sendable {
     public let url: String
     public let version: String?
 
+    var propMetadata = PropMetadata()
+
     public let sharedProps: [String]?
 
     private enum CodingKeys: String, CodingKey { case component, props, url, version, sharedProps }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try propMetadata.encode(to: encoder)
         try container.encodeIfPresent(sharedProps, forKey: .sharedProps)
         try container.encode(component, forKey: .component)
         try container.encode(props, forKey: .props)
@@ -80,8 +83,9 @@ public struct InertiaResponse: AsyncResponseEncodable, Sendable {
         let sharedKeys = configuration.exposeSharedPropKeys && !shared.isEmpty ? shared.keys.sorted() : nil
         var declarations = shared
         try resolver.overlay(props.declarations(using: resolver), onto: &declarations)
-        let values = try await resolver.resolve(declarations)
-        let page = InertiaPage(component: component, props: values, url: url, version: nil, sharedProps: sharedKeys)
+        var metadata = PropMetadata()
+        let values = try await resolver.resolve(declarations, metadata: &metadata)
+        let page = InertiaPage(component: component, props: values, url: url, version: nil, propMetadata: metadata, sharedProps: sharedKeys)
         let json = try JSONEncoder().encode(page)
         var headers: HTTPHeaders = ["Vary": "X-Inertia"]
         if request.headers.first(name: "X-Inertia") == "true" {

@@ -4,6 +4,7 @@ struct PropResolver {
     let request: Request
     let encoder: JSONEncoder
     let isPartial: Bool
+    let cachedOnceKeys: Set<String>
     let only: Set<String>?
     let except: Set<String>
 
@@ -12,6 +13,8 @@ struct PropResolver {
         self.encoder = encoder
         isPartial = component != nil && request.headers.first(name: "X-Inertia") == "true"
             && request.headers.first(name: "X-Inertia-Partial-Component") == component
+        cachedOnceKeys = request.headers.first(name: "X-Inertia") == "true"
+            ? Self.names(in: request.headers, header: "X-Inertia-Except-Once-Props") ?? [] : []
         only = Self.names(in: request.headers, header: "X-Inertia-Partial-Data")
         except = Self.names(in: request.headers, header: "X-Inertia-Partial-Except") ?? []
     }
@@ -31,6 +34,12 @@ struct PropResolver {
         guard isPartial else { return true }
         if except.contains(where: { path == $0 || path.hasPrefix($0 + ".") }) { return false }
         return only == nil || explicitlyRequests(path)
+    }
+
+    private func includesWholeProp(_ path: String) -> Bool {
+        guard isPartial else { return true }
+        let selectsWholeProp = only?.contains { path == $0 || path.hasPrefix($0 + ".") } ?? true
+        return selectsWholeProp && !except.contains { $0.hasPrefix(path + ".") }
     }
 
     /// Unpack dictionary declarations such as "auth.user.name" before collecting shared keys.
@@ -68,22 +77,44 @@ struct PropResolver {
         }
     }
 
-    func resolve(_ props: InertiaProps, prefix: String = "") async throws -> [String: JSONValue] {
+    func resolve(_ props: InertiaProps, metadata: inout PropMetadata, prefix: String = "") async throws -> [String: JSONValue] {
         var values = [String: JSONValue]()
         for (key, prop) in props {
             let path = prefix + key
             if let object = prop as? ObjectProp {
                 // Even an unrequested container can hold a nested Always Prop.
-                let children = try await resolve(object.children, prefix: path + ".")
+                let children = try await resolve(object.children, metadata: &metadata, prefix: path + ".")
                 if !children.isEmpty || includes(path) { values[key] = .object(children) }
                 continue
             }
-            let always = prop is AlwaysProp
+            let once = prop as? OnceProp
+            let base = once?.base ?? prop
+            let always = base is AlwaysProp
             if !always {
                 guard includes(path) else { continue }
-                if prop is OptionalProp && !explicitlyRequests(path) { continue }
+                if let once {
+                    let key = once.key ?? path
+                    // Only a complete value can populate the client cache.
+                    if includesWholeProp(path) {
+                        metadata.onceProps[key] = .init(prop: path, expiration: once.expiration)
+                    }
+                    if cachedOnceKeys.contains(key) && !once.forceRefresh && !explicitlyRequests(path) { continue }
+                }
+                if let deferred = base as? DeferredProp, !isPartial {
+                    metadata.deferredProps[deferred.groupName, default: []].append(path)
+                    continue
+                }
+                if base is OptionalProp && !explicitlyRequests(path) { continue }
             }
-            let value = try await prop.resolve(on: request)
+            let value: any Encodable & Sendable
+            do {
+                value = try await base.resolve(on: request)
+            } catch {
+                guard case .omit = (base as? DeferredProp)?.rescueStrategy else { throw error }
+                if let once { metadata.onceProps.removeValue(forKey: once.key ?? path) }
+                metadata.rescuedProps.append(path)
+                continue
+            }
             let json = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value))
             values[key] = always || !isPartial ? json : filter(json, path: path)
         }
