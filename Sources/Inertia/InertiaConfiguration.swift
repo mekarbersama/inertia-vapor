@@ -8,6 +8,7 @@ public struct InertiaConfiguration: Sendable {
     public var redirectBackFallback = "/"
 
     public var assetVersion: AssetVersion?
+    let viteManifests = ViteManifestCache()
 
     public var rootViewRenderer: any RootViewRenderer = HTMLRootViewRenderer()
 
