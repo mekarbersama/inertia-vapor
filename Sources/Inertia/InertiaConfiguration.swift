@@ -1,0 +1,38 @@
+import Vapor
+
+public struct InertiaConfiguration: Sendable {
+    public var rootViewRenderer: any RootViewRenderer = HTMLRootViewRenderer()
+
+    public var jsonEncoder: JSONEncoder
+
+    public init() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        self.jsonEncoder = encoder
+    }
+}
+
+private enum ConfigurationKey: StorageKey, LockKey {
+    typealias Value = InertiaConfiguration
+}
+
+extension Application {
+    public var inertia: InertiaConfiguration {
+        get {
+            locks.lock(for: ConfigurationKey.self).withLock {
+                if let configuration = storage[ConfigurationKey.self] { return configuration }
+                let configuration = InertiaConfiguration()
+                storage[ConfigurationKey.self] = configuration
+                return configuration
+            }
+        }
+        _modify {
+            let lock = locks.lock(for: ConfigurationKey.self)
+            lock.lock()
+            defer { lock.unlock() }
+            var configuration = storage[ConfigurationKey.self] ?? InertiaConfiguration()
+            defer { storage[ConfigurationKey.self] = configuration }
+            yield &configuration
+        }
+    }
+}
