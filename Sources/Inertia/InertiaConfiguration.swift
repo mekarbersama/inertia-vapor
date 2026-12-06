@@ -3,6 +3,9 @@ import Vapor
 public struct InertiaConfiguration: Sendable {
     public var rootViewRenderer: any RootViewRenderer = HTMLRootViewRenderer()
 
+    public var exposeSharedPropKeys = true
+    var shares: [InertiaShare] = []
+
     public var jsonEncoder: JSONEncoder
 
     public init() {
