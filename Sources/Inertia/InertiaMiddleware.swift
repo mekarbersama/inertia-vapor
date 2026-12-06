@@ -19,21 +19,30 @@ public struct InertiaMiddleware: AsyncMiddleware {
             return reload
         }
 
+        request.storage[PageDelivery.self] = .waiting
+        defer { request.storage[PageDelivery.self] = nil }
         let response: Response
         do {
             response = try await next.respond(to: request)
+        } catch let result as PrecognitionResult {
+            return try result.response()
+        } catch let error as ValidationsError where request.inertia.isInertiaVisit && request.application.inertia.captureValidationsError {
+            try request.inertia.withErrors(error.fieldMessages())
+            return request.inertia.redirectBack()
         } catch {
             let status = (error as? any AbortError)?.status ?? .internalServerError
             guard let page = try await errorPage(for: status, on: request) else { throw error }
             request.logger.report(error: error)
-            return page
+            return try PageDelivery.finish(page, on: request)
         }
-        if let page = try await errorPage(for: response.status, on: request) { return page }
+        if let page = try await errorPage(for: response.status, on: request) {
+            return try PageDelivery.finish(page, on: request)
+        }
         let vary = response.headers[canonicalForm: .vary]
         if !vary.contains(where: { $0 == "*" || $0.lowercased() == "x-inertia" }) {
             response.headers.add(name: .vary, value: "X-Inertia")
         }
-        guard request.inertia.isInertiaVisit else { return response }
+        guard request.inertia.isInertiaVisit else { return try PageDelivery.finish(response, on: request) }
 
         if [.ok, .noContent].contains(response.status), response.body.count == 0,
            request.headers.first(name: "Precognition") != "true" {
@@ -44,7 +53,7 @@ public struct InertiaMiddleware: AsyncMiddleware {
            [.PUT, .PATCH, .DELETE].contains(request.method) {
             response.status = .seeOther
         }
-        return response
+        return try PageDelivery.finish(response, on: request)
     }
 
     private func errorPage(for status: HTTPResponseStatus, on request: Request) async throws -> Response? {
